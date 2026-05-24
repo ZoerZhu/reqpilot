@@ -1,0 +1,11 @@
+{
+  "name": "reqpilot",
+  "private": true,
+  "packageManager": "pnpm@11.3.0",
+  "scripts": {
+    "dev:web": "pnpm --filter @reqpilot/web dev",
+    "build:web": "pnpm --filter @reqpilot/web build",
+    "lint:web": "pnpm --filter @reqpilot/web lint",
+    "test:web": "pnpm --filter @reqpilot/web test"
+  }
+}
