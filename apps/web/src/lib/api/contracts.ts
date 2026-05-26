@@ -39,6 +39,13 @@ export interface Project {
   id: string;
   name: string;
   scenario: string;
+  objective: string;
+  targetUsers: string;
+  coreFeatures: string;
+  permissionNotes: string;
+  constraints: string;
+  excludedScope: string;
+  technicalPreferences: string;
   status: ProjectStatus;
   currentRequirementVersionId?: string;
   completeness: number;
@@ -259,6 +266,14 @@ export interface ApiErrorEnvelope {
 export interface CreateProjectInput {
   name: string;
   scenario: string;
+  objective: string;
+  targetUsers: string;
+  coreFeatures: string;
+  permissionNotes: string;
+  constraints: string;
+  excludedScope: string;
+  technicalPreferences: string;
+  rawRequirement: string;
 }
 
 export interface StartRunInput {
@@ -267,4 +282,69 @@ export interface StartRunInput {
   generationMode: "full";
   modelProfile: "balanced" | "quality" | "fast";
   requireHumanConfirmation: boolean;
+}
+
+export interface Profile {
+  user: User;
+  headline: string;
+  organization: string;
+  bio: string;
+}
+
+export interface ProfileUpdateInput {
+  displayName: string;
+  headline: string;
+  organization: string;
+  bio: string;
+}
+
+export interface ProviderOption {
+  id: string;
+  name: string;
+  defaultModel: string;
+  defaultBaseUrl?: string;
+}
+
+export interface ModelConfig {
+  providers: ProviderOption[];
+  provider: string;
+  model: string;
+  baseUrl?: string;
+  hasApiKey: boolean;
+  apiKeyPreview?: string;
+}
+
+export interface ModelConfigInput {
+  provider: string;
+  model: string;
+  baseUrl?: string;
+  apiKey?: string;
+}
+
+export interface UsagePoint {
+  label: string;
+  totalTokens: number;
+  calls: number;
+}
+
+export interface ProviderUsage {
+  provider: string;
+  totalTokens: number;
+  calls: number;
+  costEstimate: number;
+}
+
+export interface UsageSummary {
+  totalCalls: number;
+  inputTokens: number;
+  outputTokens: number;
+  cachedInputTokens: number;
+  reasoningTokens: number;
+  totalTokens: number;
+  cacheHitRate: number;
+  averageLatencyMs: number;
+  estimatedCostUsd: number;
+  successRate: number;
+  daily: UsagePoint[];
+  byProvider: ProviderUsage[];
 }

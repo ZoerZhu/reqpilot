@@ -2,9 +2,8 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
-  ArrowRightFromLine,
   Boxes,
   Download,
   FileDiff,
@@ -15,6 +14,7 @@ import {
 } from "lucide-react";
 
 import { Button } from "@/components/ui";
+import { AccountPopover } from "@/features/account/account-popover";
 import { api, authMode, dataMode } from "@/lib/api/client";
 import { useSessionStore } from "@/lib/stores/session";
 
@@ -34,6 +34,9 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
   const signOut = useSessionStore((state) => state.signOut);
   const [checkingIdentity, setCheckingIdentity] = useState(authMode === "api");
   const [redirectingHome, setRedirectingHome] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [accountPinned, setAccountPinned] = useState(false);
+  const accountCloseTimer = useRef<number | undefined>(undefined);
   const projectMatch = pathname.match(/^\/projects\/([^/]+)/);
   const projectId = projectMatch?.[1] && projectMatch[1] !== "new" ? projectMatch[1] : undefined;
   const projectLinks = projectId
@@ -61,6 +64,42 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
       })
       .finally(() => setCheckingIdentity(false));
   }, [hydrated, pathname, redirectingHome, router, signIn, signOut]);
+
+  useEffect(() => () => window.clearTimeout(accountCloseTimer.current), []);
+
+  function openAccountPanel() {
+    window.clearTimeout(accountCloseTimer.current);
+    setAccountOpen(true);
+  }
+
+  function deferCloseAccountPanel() {
+    if (accountPinned) return;
+    accountCloseTimer.current = window.setTimeout(() => setAccountOpen(false), 180);
+  }
+
+  function pinAccountPanel() {
+    window.clearTimeout(accountCloseTimer.current);
+    if (accountPinned && accountOpen) {
+      setAccountPinned(false);
+      setAccountOpen(false);
+      return;
+    }
+    setAccountPinned(true);
+    setAccountOpen(true);
+  }
+
+  function closeAccountPanel() {
+    setAccountPinned(false);
+    setAccountOpen(false);
+  }
+
+  function logout() {
+    closeAccountPanel();
+    setRedirectingHome(true);
+    void api.auth.logout().catch(() => undefined);
+    signOut();
+    router.replace("/");
+  }
 
   if (!hydrated || checkingIdentity || !session) {
     return (
@@ -97,31 +136,30 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
             ))}
           </nav>
         ) : null}
-        <section className="sidebar-account glass">
-          <span className="avatar">{session.user.displayName.slice(0, 1).toUpperCase()}</span>
-          <div style={{ minWidth: 0, flex: 1 }}>
-            <div className="tiny" style={{ color: "var(--ink)" }}>{session.user.displayName}</div>
-            <div className="tiny">{authMode === "api" ? "Secure session" : dataMode === "mock" ? "Demo data" : "API connected"}</div>
-          </div>
-          <button
-            className="btn btn-ghost"
-            style={{ height: 34, padding: 6 }}
-            aria-label="退出登录"
-            onClick={() => {
-              setRedirectingHome(true);
-              void api.auth.logout().catch(() => undefined);
-              signOut();
-              router.replace("/");
-            }}
-          >
-            <ArrowRightFromLine size={15} />
-          </button>
-        </section>
+        <div className="account-dock" onMouseEnter={openAccountPanel} onMouseLeave={deferCloseAccountPanel}>
+          <AccountPopover
+            open={accountOpen}
+            user={session.user}
+            onClose={closeAccountPanel}
+            onLogout={logout}
+          />
+          <section className="sidebar-account glass">
+            <button className="account-trigger" type="button" onClick={pinAccountPanel} aria-expanded={accountOpen} aria-label="打开账户菜单">
+              <span className="avatar">{session.user.displayName.slice(0, 1).toUpperCase()}</span>
+              <span className="account-identity">
+                <span className="tiny" style={{ color: "var(--ink)" }}>{session.user.displayName}</span>
+                <span className="tiny">{authMode === "api" ? "Secure session" : dataMode === "mock" ? "Demo data" : "API connected"}</span>
+              </span>
+            </button>
+          </section>
+        </div>
       </aside>
       <main className="workspace-content">
         <header className="topbar">
           <p className="breadcrumb">ReqPilot / 产品设计空间</p>
-          <Button variant="secondary" onClick={() => router.push("/projects/new")}>新建项目</Button>
+          <Button variant="secondary" onClick={() => router.push(pathname.startsWith("/account/") ? "/projects" : "/projects/new")}>
+            {pathname.startsWith("/account/") ? "返回项目" : "新建项目"}
+          </Button>
         </header>
         {children}
       </main>

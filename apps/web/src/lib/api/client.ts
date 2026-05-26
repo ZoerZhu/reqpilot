@@ -10,10 +10,15 @@ import type {
   FeedbackApplication,
   GenerationRun,
   Paginated,
+  ModelConfig,
+  ModelConfigInput,
+  Profile,
+  ProfileUpdateInput,
   Project,
   RequirementAnalysis,
   RequirementVersion,
   StartRunInput,
+  UsageSummary,
 } from "@/lib/api/contracts";
 import { mockApi } from "@/lib/api/mock-client";
 
@@ -71,6 +76,23 @@ const httpApi = {
     },
     logout() {
       return request<{ message: string }>("/auth/logout", { method: "POST" });
+    },
+  },
+  account: {
+    profile() {
+      return request<Profile>("/account/profile");
+    },
+    updateProfile(input: ProfileUpdateInput) {
+      return request<Profile>("/account/profile", { method: "PATCH", body: JSON.stringify(input) });
+    },
+    modelConfig() {
+      return request<ModelConfig>("/account/model-config");
+    },
+    updateModelConfig(input: ModelConfigInput) {
+      return request<ModelConfig>("/account/model-config", { method: "PUT", body: JSON.stringify(input) });
+    },
+    usage() {
+      return request<UsageSummary>("/account/model-usage");
     },
   },
   projects: {
@@ -194,10 +216,14 @@ const httpApi = {
 };
 
 const selectedDataApi = dataMode === "api" ? httpApi : mockApi;
+const selectedAccountApi = authMode === "api" ? httpApi : mockApi;
 
 export const api = {
   ...selectedDataApi,
   auth: authMode === "api" ? httpApi.auth : mockApi.auth,
+  account: selectedAccountApi.account,
+  projects: authMode === "api" ? httpApi.projects : selectedDataApi.projects,
+  requirements: authMode === "api" ? httpApi.requirements : selectedDataApi.requirements,
 };
 
 export function resolveEventUrl(path: string) {

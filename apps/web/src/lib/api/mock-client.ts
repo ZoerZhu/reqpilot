@@ -7,11 +7,16 @@ import type {
   Feedback,
   FeedbackApplication,
   GenerationRun,
+  ModelConfig,
+  ModelConfigInput,
   Paginated,
+  Profile,
+  ProfileUpdateInput,
   Project,
   RequirementAnalysis,
   RequirementVersion,
   StartRunInput,
+  UsageSummary,
   User,
 } from "@/lib/api/contracts";
 
@@ -19,18 +24,37 @@ interface MockUser extends User {
   password?: string;
 }
 
+interface MockProject extends Project {
+  ownerId?: string;
+}
+
 interface MockDatabase {
   users: MockUser[];
-  projects: Project[];
+  projects: MockProject[];
   requirements: Record<string, RequirementVersion[]>;
   artifacts: Record<string, ArtifactBundle>;
   runs: Record<string, GenerationRun>;
   confirmations: Confirmation[];
   feedback: Feedback[];
   exports: ExportPackage[];
+  profiles?: Record<string, Profile>;
+  modelConfigs?: Record<string, ModelConfig>;
 }
 
 const STORAGE_KEY = "reqpilot.mock.database.v1";
+const ACTIVE_USER_KEY = "reqpilot.mock.active-user.v1";
+const mockProviders = [
+  { id: "openai", name: "OpenAI", defaultModel: "gpt-4.1", defaultBaseUrl: "https://api.openai.com/v1" },
+  { id: "claude", name: "Claude", defaultModel: "claude-sonnet-4", defaultBaseUrl: "https://api.anthropic.com" },
+  { id: "gemini", name: "Gemini", defaultModel: "gemini-2.5-pro" },
+  { id: "deepseek", name: "DeepSeek", defaultModel: "deepseek-chat" },
+  { id: "mimo", name: "MiMo", defaultModel: "mimo-v2" },
+  { id: "doubao", name: "豆包", defaultModel: "doubao-seed-1.6" },
+  { id: "qwen", name: "Qwen", defaultModel: "qwen-plus" },
+  { id: "kimi", name: "Kimi", defaultModel: "moonshot-v1" },
+  { id: "minimax", name: "MiniMax", defaultModel: "MiniMax-Text-01" },
+  { id: "custom", name: "自定义", defaultModel: "" },
+];
 
 const recruitmentRequirement =
   "我想设计一个面向校园招聘的简历投递平台。学生可以维护简历、浏览并投递职位；HR 发布职位并推进筛选、面试和录用状态；管理员审核企业资质。学生只能查看自己的投递进度。首版不做在线笔试和即时聊天。";
@@ -373,8 +397,16 @@ function seedDatabase(): MockDatabase {
     projects: [
       {
         id: projectId,
+        ownerId: "user_demo",
         name: "校园招聘简历投递系统",
         scenario: "校园招聘",
+        objective: "打通校招职位发布、投递与进度跟踪。",
+        targetUsers: "学生、企业 HR、平台管理员",
+        coreFeatures: "职位发布\n简历投递\n面试阶段管理",
+        permissionNotes: "学生只读取个人投递记录",
+        constraints: "保留状态变更历史",
+        excludedScope: "在线笔试\n即时聊天",
+        technicalPreferences: "Next.js + FastAPI",
         status: "ready",
         currentRequirementVersionId: requirementV2.id,
         completeness: 92,
@@ -384,8 +416,16 @@ function seedDatabase(): MockDatabase {
       },
       {
         id: "project_ticket",
+        ownerId: "user_demo",
         name: "企业内部工单平台",
         scenario: "工单管理",
+        objective: "",
+        targetUsers: "",
+        coreFeatures: "",
+        permissionNotes: "",
+        constraints: "",
+        excludedScope: "",
+        technicalPreferences: "",
         status: "draft",
         completeness: 46,
         artifactCount: 0,
@@ -408,6 +448,23 @@ function seedDatabase(): MockDatabase {
       },
     ],
     exports: [],
+    profiles: {
+      user_demo: {
+        user: { id: "user_demo", email: "student@reqpilot.dev", displayName: "毕业设计工作台" },
+        headline: "产品与全栈设计者",
+        organization: "个人工作空间",
+        bio: "使用 ReqPilot 将需求沉淀为可验证设计资产。",
+      },
+    },
+    modelConfigs: {
+      user_demo: {
+        providers: mockProviders,
+        provider: "openai",
+        model: "gpt-4.1",
+        baseUrl: "https://api.openai.com/v1",
+        hasApiKey: false,
+      },
+    },
   };
 }
 
@@ -429,7 +486,13 @@ function readDatabase() {
     writeDatabase(seeded);
     return seeded;
   }
-  return JSON.parse(serialized) as MockDatabase;
+  const db = JSON.parse(serialized) as MockDatabase;
+  db.projects.forEach((project) => {
+    project.ownerId ??= "user_demo";
+  });
+  db.profiles ??= {};
+  db.modelConfigs ??= {};
+  return db;
 }
 
 function writeDatabase(db: MockDatabase) {
@@ -438,8 +501,18 @@ function writeDatabase(db: MockDatabase) {
   }
 }
 
+function activeUserId() {
+  return typeof window === "undefined" ? "user_demo" : (window.localStorage.getItem(ACTIVE_USER_KEY) ?? "user_demo");
+}
+
+function setActiveUserId(userId?: string) {
+  if (typeof window === "undefined") return;
+  if (userId) window.localStorage.setItem(ACTIVE_USER_KEY, userId);
+  else window.localStorage.removeItem(ACTIVE_USER_KEY);
+}
+
 function findProject(db: MockDatabase, projectId: string) {
-  const project = db.projects.find((item) => item.id === projectId);
+  const project = db.projects.find((item) => item.id === projectId && item.ownerId === activeUserId());
   if (!project) throw new Error("项目不存在或无权访问");
   return project;
 }
@@ -481,6 +554,7 @@ export const mockApi = {
       if (!user.password && email === "student@reqpilot.dev") user.password = "demo1234";
       if (user.password !== password) throw new Error("邮箱或密码错误。");
       writeDatabase(db);
+      setActiveUserId(user.id);
       return pause({ accessToken: "mock-session-token", user });
     },
     async register(displayName: string, email: string, password: string): Promise<AuthSession> {
@@ -490,7 +564,10 @@ export const mockApi = {
       }
       const user = { id: uid("user"), email, displayName, password };
       db.users.push(user);
+      db.profiles ??= {};
+      db.profiles[user.id] = { user, headline: "", organization: "", bio: "" };
       writeDatabase(db);
+      setActiveUserId(user.id);
       return pause({ accessToken: "mock-session-token", user });
     },
     async me(): Promise<User> {
@@ -500,12 +577,85 @@ export const mockApi = {
       throw new Error("Mock sessions do not require refresh.");
     },
     async logout() {
+      setActiveUserId();
       return pause({ message: "已安全退出。" });
+    },
+  },
+  account: {
+    async profile(): Promise<Profile> {
+      const db = readDatabase();
+      const user = db.users.find((item) => item.id === activeUserId()) ?? db.users[0];
+      return pause(db.profiles?.[user.id] ?? {
+        user,
+        headline: "",
+        organization: "",
+        bio: "",
+      });
+    },
+    async updateProfile(input: ProfileUpdateInput): Promise<Profile> {
+      const db = readDatabase();
+      const user = db.users.find((item) => item.id === activeUserId()) ?? db.users[0];
+      user.displayName = input.displayName;
+      db.profiles ??= {};
+      db.profiles[user.id] = { user, headline: input.headline, organization: input.organization, bio: input.bio };
+      writeDatabase(db);
+      return pause(db.profiles[user.id]);
+    },
+    async modelConfig(): Promise<ModelConfig> {
+      const db = readDatabase();
+      return pause(db.modelConfigs?.[activeUserId()] ?? {
+        providers: mockProviders,
+        provider: "openai",
+        model: "gpt-4.1",
+        baseUrl: "https://api.openai.com/v1",
+        hasApiKey: false,
+      });
+    },
+    async updateModelConfig(input: ModelConfigInput): Promise<ModelConfig> {
+      const db = readDatabase();
+      const previous = db.modelConfigs?.[activeUserId()];
+      db.modelConfigs ??= {};
+      db.modelConfigs[activeUserId()] = {
+        providers: mockProviders,
+        provider: input.provider,
+        model: input.model,
+        baseUrl: input.baseUrl,
+        hasApiKey: Boolean(input.apiKey) || Boolean(previous?.hasApiKey),
+        apiKeyPreview: input.apiKey ? `****${input.apiKey.slice(-4)}` : previous?.apiKeyPreview,
+      };
+      writeDatabase(db);
+      return pause(db.modelConfigs[activeUserId()]);
+    },
+    async usage(): Promise<UsageSummary> {
+      return pause({
+        totalCalls: 128,
+        inputTokens: 184320,
+        outputTokens: 58210,
+        cachedInputTokens: 71680,
+        reasoningTokens: 12490,
+        totalTokens: 255020,
+        cacheHitRate: 38.9,
+        averageLatencyMs: 1820,
+        estimatedCostUsd: 2.84,
+        successRate: 98.4,
+        daily: [
+          { label: "05-20", totalTokens: 21200, calls: 14 },
+          { label: "05-21", totalTokens: 43800, calls: 22 },
+          { label: "05-22", totalTokens: 31020, calls: 18 },
+          { label: "05-23", totalTokens: 59200, calls: 29 },
+          { label: "05-24", totalTokens: 50400, calls: 24 },
+          { label: "05-25", totalTokens: 28600, calls: 13 },
+          { label: "05-26", totalTokens: 20800, calls: 8 },
+        ],
+        byProvider: [{ provider: "openai", totalTokens: 255020, calls: 128, costEstimate: 2.84 }],
+      });
     },
   },
   projects: {
     async list(): Promise<Paginated<Project>> {
-      const items = readDatabase().projects.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      const items = readDatabase().projects
+        .filter((project) => project.ownerId === activeUserId())
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
       return pause({ items, page: 1, pageSize: 20, total: items.length });
     },
     async get(projectId: string) {
@@ -513,16 +663,33 @@ export const mockApi = {
     },
     async create(input: CreateProjectInput) {
       const db = readDatabase();
-      const project: Project = {
+      const project: MockProject = {
         id: uid("project"),
-        ...input,
+        ownerId: activeUserId(),
+        name: input.name,
+        scenario: input.scenario,
+        objective: input.objective,
+        targetUsers: input.targetUsers,
+        coreFeatures: input.coreFeatures,
+        permissionNotes: input.permissionNotes,
+        constraints: input.constraints,
+        excludedScope: input.excludedScope,
+        technicalPreferences: input.technicalPreferences,
         status: "draft",
-        completeness: 0,
+        completeness: Math.min(82, Math.max(38, Math.round(input.rawRequirement.length / 3))),
         artifactCount: 0,
         updatedAt: now(),
       };
       db.projects.unshift(project);
-      db.requirements[project.id] = [];
+      const requirement: RequirementVersion = {
+        id: uid("reqv"),
+        projectId: project.id,
+        rawRequirement: input.rawRequirement,
+        versionNo: 1,
+        createdAt: now(),
+      };
+      project.currentRequirementVersionId = requirement.id;
+      db.requirements[project.id] = [requirement];
       writeDatabase(db);
       return pause(project);
     },

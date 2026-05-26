@@ -21,10 +21,16 @@ export function ProjectListScreen() {
         <Link className="btn btn-primary" href="/projects/new"><Plus size={16} /> 新建项目</Link>
       </header>
       {projects.isLoading ? <LoadingCards /> : null}
+      {projects.isError ? (
+        <EmptyState
+          title="项目读取失败"
+          description={projects.error instanceof Error ? projects.error.message : "暂时无法读取数据库中的项目。"}
+        />
+      ) : null}
       {projects.data?.items.length === 0 ? (
         <EmptyState
-          title="还没有项目"
-          description="创建一个业务想法，开始需求解析与原型设计。"
+          title="还没有项目，先创建一个吧"
+          description="创建一个业务想法，ReqPilot 将从需求解析开始建立完整设计资产。"
           action={<Link className="btn btn-primary" href="/projects/new">新建项目</Link>}
         />
       ) : null}

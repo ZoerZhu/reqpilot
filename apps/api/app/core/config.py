@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     api_prefix: str = "/api/v1"
     database_url: str = "postgresql+asyncpg://reqpilot:password@localhost:5432/reqpilot"
     jwt_secret: str = Field(default="dev-only-change-this-jwt-secret-at-least-32-characters", min_length=32)
+    credential_encryption_secret: str | None = None
     jwt_algorithm: str = "HS256"
     access_token_minutes: int = Field(default=15, ge=1, le=1440)
     refresh_token_days: int = Field(default=14, ge=1, le=90)

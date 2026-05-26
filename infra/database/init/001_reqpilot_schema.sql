@@ -64,6 +64,27 @@ CREATE TABLE workspaces (
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+CREATE TABLE user_profiles (
+    user_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    headline varchar(120) NOT NULL DEFAULT '',
+    organization varchar(160) NOT NULL DEFAULT '',
+    bio text NOT NULL DEFAULT '',
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE model_provider_configs (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    provider varchar(40) NOT NULL,
+    model varchar(120) NOT NULL,
+    base_url text,
+    api_key_ciphertext text,
+    is_active boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (user_id, provider)
+);
+
 CREATE TABLE workspace_members (
     workspace_id uuid NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
     user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -77,6 +98,13 @@ CREATE TABLE projects (
     workspace_id uuid NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
     name varchar(180) NOT NULL,
     scenario varchar(120) NOT NULL DEFAULT '',
+    objective text NOT NULL DEFAULT '',
+    target_users text NOT NULL DEFAULT '',
+    core_features text NOT NULL DEFAULT '',
+    permission_notes text NOT NULL DEFAULT '',
+    constraints text NOT NULL DEFAULT '',
+    excluded_scope text NOT NULL DEFAULT '',
+    technical_preferences text NOT NULL DEFAULT '',
     status project_status NOT NULL DEFAULT 'draft',
     current_requirement_version_id uuid,
     created_by uuid NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
@@ -206,8 +234,11 @@ CREATE TABLE model_usage (
     node_type varchar(80) NOT NULL,
     input_tokens integer NOT NULL DEFAULT 0 CHECK (input_tokens >= 0),
     output_tokens integer NOT NULL DEFAULT 0 CHECK (output_tokens >= 0),
+    cached_input_tokens integer NOT NULL DEFAULT 0 CHECK (cached_input_tokens >= 0),
+    reasoning_tokens integer NOT NULL DEFAULT 0 CHECK (reasoning_tokens >= 0),
     latency_ms integer NOT NULL DEFAULT 0 CHECK (latency_ms >= 0),
     cost_estimate numeric(12, 6),
+    status varchar(20) NOT NULL DEFAULT 'succeeded',
     created_at timestamptz NOT NULL DEFAULT now()
 );
 
@@ -236,6 +267,10 @@ CREATE TRIGGER users_touch_updated_at BEFORE UPDATE ON users
     FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 CREATE TRIGGER workspaces_touch_updated_at BEFORE UPDATE ON workspaces
     FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+CREATE TRIGGER user_profiles_touch_updated_at BEFORE UPDATE ON user_profiles
+    FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+CREATE TRIGGER model_provider_configs_touch_updated_at BEFORE UPDATE ON model_provider_configs
+    FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 CREATE TRIGGER projects_touch_updated_at BEFORE UPDATE ON projects
     FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 CREATE TRIGGER artifacts_touch_updated_at BEFORE UPDATE ON artifacts
@@ -244,6 +279,7 @@ CREATE TRIGGER artifacts_touch_updated_at BEFORE UPDATE ON artifacts
 CREATE INDEX auth_sessions_user_revoked_idx ON auth_sessions (user_id, revoked_at);
 CREATE INDEX auth_sessions_expires_idx ON auth_sessions (expires_at);
 CREATE INDEX workspace_members_user_idx ON workspace_members (user_id);
+CREATE UNIQUE INDEX model_provider_configs_user_active_idx ON model_provider_configs (user_id) WHERE is_active;
 CREATE INDEX projects_workspace_updated_idx ON projects (workspace_id, updated_at DESC);
 CREATE INDEX requirements_project_version_idx ON requirement_versions (project_id, version_no DESC);
 CREATE INDEX runs_project_created_idx ON generation_runs (project_id, created_at DESC);

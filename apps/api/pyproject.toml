@@ -5,6 +5,7 @@ description = "ReqPilot FastAPI platform API"
 requires-python = ">=3.12"
 dependencies = [
   "asyncpg>=0.30,<1",
+  "cryptography>=44,<46",
   "email-validator>=2.2,<3",
   "fastapi>=0.128,<0.129",
   "pwdlib[argon2]>=0.3,<1",

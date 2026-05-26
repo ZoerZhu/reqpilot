@@ -1,8 +1,10 @@
 from datetime import UTC, datetime, timedelta
+import base64
 from hashlib import sha256
 import secrets
 from uuid import UUID
 
+from cryptography.fernet import Fernet, InvalidToken as InvalidEncryptedToken
 import jwt
 from jwt import InvalidTokenError
 from pwdlib import PasswordHash
@@ -51,3 +53,23 @@ def create_refresh_token() -> tuple[str, str]:
 
 def hash_refresh_token(token: str) -> str:
     return sha256(token.encode("utf-8")).hexdigest()
+
+
+def credential_cipher(settings: Settings) -> Fernet:
+    secret = settings.credential_encryption_secret or settings.jwt_secret
+    key = base64.urlsafe_b64encode(sha256(secret.encode("utf-8")).digest())
+    return Fernet(key)
+
+
+def encrypt_credential(value: str, settings: Settings) -> str:
+    return credential_cipher(settings).encrypt(value.encode("utf-8")).decode("utf-8")
+
+
+def credential_preview(ciphertext: str | None, settings: Settings) -> str | None:
+    if not ciphertext:
+        return None
+    try:
+        plaintext = credential_cipher(settings).decrypt(ciphertext.encode("utf-8")).decode("utf-8")
+    except InvalidEncryptedToken:
+        return "****"
+    return f"****{plaintext[-4:]}" if len(plaintext) >= 4 else "****"

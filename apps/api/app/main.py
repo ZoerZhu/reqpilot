@@ -7,7 +7,9 @@ from fastapi.responses import JSONResponse
 
 from app.core.config import get_settings
 from app.core.errors import ApiProblem
+from app.routers.account import router as account_router
 from app.routers.auth import router as auth_router
+from app.routers.projects import router as projects_router
 
 
 settings = get_settings()
@@ -53,3 +55,5 @@ async def health() -> dict[str, str]:
 
 
 app.include_router(auth_router, prefix=settings.api_prefix)
+app.include_router(account_router, prefix=settings.api_prefix)
+app.include_router(projects_router, prefix=settings.api_prefix)
