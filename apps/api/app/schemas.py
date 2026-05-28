@@ -53,6 +53,19 @@ class ProjectCreateInput(ApiSchema):
     raw_requirement: str = Field(min_length=30, max_length=20000)
 
 
+class ProjectUpdateInput(ApiSchema):
+    name: str | None = Field(default=None, min_length=3, max_length=180)
+    scenario: str | None = Field(default=None, min_length=2, max_length=120)
+    objective: str | None = Field(default=None, max_length=2000)
+    target_users: str | None = Field(default=None, max_length=2000)
+    core_features: str | None = Field(default=None, max_length=4000)
+    permission_notes: str | None = Field(default=None, max_length=3000)
+    constraints: str | None = Field(default=None, max_length=3000)
+    excluded_scope: str | None = Field(default=None, max_length=2000)
+    technical_preferences: str | None = Field(default=None, max_length=2000)
+    status: str | None = Field(default=None, pattern="^(draft|generating|ready|iterating|archived)$")
+
+
 class ProjectRead(ApiSchema):
     id: UUID
     name: str
@@ -69,6 +82,8 @@ class ProjectRead(ApiSchema):
     completeness: int = 0
     quality_score: int | None = None
     artifact_count: int = 0
+    requirement_version_count: int = 0
+    created_at: datetime | None = None
     updated_at: datetime
 
 
@@ -89,7 +104,35 @@ class RequirementRead(ApiSchema):
     version_no: int
     raw_requirement: str
     parent_version_id: UUID | None = None
+    completeness: int = 0
+    word_count: int = 0
+    is_current: bool = False
     created_at: datetime
+
+
+class RequirementDiffRead(ApiSchema):
+    from_version_id: UUID
+    to_version_id: UUID
+    from_version_no: int
+    to_version_no: int
+    added_lines: list[str]
+    removed_lines: list[str]
+    unchanged_ratio: float
+
+
+class ConfirmationInput(ApiSchema):
+    gate: str = Field(pattern="^(scope_confirmation|blueprint_confirmation|export_confirmation)$")
+    requirement_version_id: UUID
+    answers: dict[str, str] = Field(default_factory=dict)
+
+
+class ConfirmationRead(ApiSchema):
+    id: UUID
+    project_id: UUID
+    gate: str
+    requirement_version_id: UUID | None = None
+    answers: dict[str, str]
+    confirmed_at: datetime
 
 
 class ClarificationQuestionRead(ApiSchema):
@@ -114,6 +157,10 @@ class ProfileRead(ApiSchema):
     headline: str
     organization: str
     bio: str
+    avatar_url: str = ""
+    github_url: str = ""
+    website_url: str = ""
+    location: str = ""
 
 
 class ProfileUpdateInput(ApiSchema):
@@ -121,6 +168,10 @@ class ProfileUpdateInput(ApiSchema):
     headline: str = Field(default="", max_length=120)
     organization: str = Field(default="", max_length=160)
     bio: str = Field(default="", max_length=1000)
+    avatar_url: str = Field(default="", max_length=100000)
+    github_url: str = Field(default="", max_length=500)
+    website_url: str = Field(default="", max_length=500)
+    location: str = Field(default="", max_length=160)
 
 
 class ProviderOptionRead(ApiSchema):
@@ -146,6 +197,16 @@ class ModelConfigRead(ApiSchema):
     api_key_preview: str | None = None
 
 
+class ModelConfigTestRead(ApiSchema):
+    provider: str
+    model: str
+    latency_ms: int
+    input_tokens: int
+    output_tokens: int
+    fallback_used: bool
+    message: str
+
+
 class UsagePointRead(ApiSchema):
     label: str
     total_tokens: int
@@ -157,6 +218,21 @@ class ProviderUsageRead(ApiSchema):
     total_tokens: int
     calls: int
     cost_estimate: Decimal
+
+
+class ModelUsageRead(ApiSchema):
+    model: str
+    total_tokens: int
+    calls: int
+    cost_estimate: Decimal
+    cache_hit_rate: float
+    success_rate: float
+    average_latency_ms: int
+    input_tokens: int
+    output_tokens: int
+    cached_input_tokens: int
+    reasoning_tokens: int
+    daily: list[UsagePointRead]
 
 
 class UsageSummaryRead(ApiSchema):
@@ -172,3 +248,4 @@ class UsageSummaryRead(ApiSchema):
     success_rate: float
     daily: list[UsagePointRead]
     by_provider: list[ProviderUsageRead]
+    by_model: list[ModelUsageRead]

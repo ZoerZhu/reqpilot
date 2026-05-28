@@ -9,10 +9,13 @@ import type {
   GenerationRun,
   ModelConfig,
   ModelConfigInput,
+  ModelConfigTestResult,
   Paginated,
   Profile,
   ProfileUpdateInput,
   Project,
+  ProjectUpdateInput,
+  RequirementDiff,
   RequirementAnalysis,
   RequirementVersion,
   StartRunInput,
@@ -45,14 +48,14 @@ const STORAGE_KEY = "reqpilot.mock.database.v1";
 const ACTIVE_USER_KEY = "reqpilot.mock.active-user.v1";
 const mockProviders = [
   { id: "openai", name: "OpenAI", defaultModel: "gpt-4.1", defaultBaseUrl: "https://api.openai.com/v1" },
-  { id: "claude", name: "Claude", defaultModel: "claude-sonnet-4", defaultBaseUrl: "https://api.anthropic.com" },
-  { id: "gemini", name: "Gemini", defaultModel: "gemini-2.5-pro" },
-  { id: "deepseek", name: "DeepSeek", defaultModel: "deepseek-chat" },
-  { id: "mimo", name: "MiMo", defaultModel: "mimo-v2" },
-  { id: "doubao", name: "豆包", defaultModel: "doubao-seed-1.6" },
-  { id: "qwen", name: "Qwen", defaultModel: "qwen-plus" },
-  { id: "kimi", name: "Kimi", defaultModel: "moonshot-v1" },
-  { id: "minimax", name: "MiniMax", defaultModel: "MiniMax-Text-01" },
+  { id: "claude", name: "Claude", defaultModel: "claude-sonnet-4", defaultBaseUrl: "https://api.anthropic.com/v1" },
+  { id: "gemini", name: "Gemini", defaultModel: "gemini-2.5-pro", defaultBaseUrl: "https://generativelanguage.googleapis.com/v1beta/openai" },
+  { id: "deepseek", name: "DeepSeek", defaultModel: "deepseek-chat", defaultBaseUrl: "https://api.deepseek.com/v1" },
+  { id: "mimo", name: "MiMo", defaultModel: "mimo-v2", defaultBaseUrl: "https://api.mimo.run/v1" },
+  { id: "doubao", name: "豆包", defaultModel: "doubao-seed-1.6", defaultBaseUrl: "https://ark.cn-beijing.volces.com/api/v3" },
+  { id: "qwen", name: "Qwen", defaultModel: "qwen-plus", defaultBaseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1" },
+  { id: "kimi", name: "Kimi", defaultModel: "moonshot-v1", defaultBaseUrl: "https://api.moonshot.cn/v1" },
+  { id: "minimax", name: "MiniMax", defaultModel: "MiniMax-Text-01", defaultBaseUrl: "https://api.minimax.chat/v1" },
   { id: "custom", name: "自定义", defaultModel: "" },
 ];
 
@@ -454,6 +457,10 @@ function seedDatabase(): MockDatabase {
         headline: "产品与全栈设计者",
         organization: "个人工作空间",
         bio: "使用 ReqPilot 将需求沉淀为可验证设计资产。",
+        avatarUrl: "",
+        githubUrl: "",
+        websiteUrl: "",
+        location: "",
       },
     },
     modelConfigs: {
@@ -514,7 +521,17 @@ function setActiveUserId(userId?: string) {
 function findProject(db: MockDatabase, projectId: string) {
   const project = db.projects.find((item) => item.id === projectId && item.ownerId === activeUserId());
   if (!project) throw new Error("项目不存在或无权访问");
+  project.requirementVersionCount = db.requirements[project.id]?.length ?? 0;
   return project;
+}
+
+function enrichRequirement(version: RequirementVersion, project: Project): RequirementVersion {
+  return {
+    ...version,
+    completeness: version.completeness ?? Math.min(92, Math.max(38, Math.round(version.rawRequirement.length / 3))),
+    wordCount: version.rawRequirement.trim().length,
+    isCurrent: version.id === project.currentRequirementVersionId,
+  };
 }
 
 function updateSimulatedRun(db: MockDatabase, runId: string) {
@@ -565,7 +582,7 @@ export const mockApi = {
       const user = { id: uid("user"), email, displayName, password };
       db.users.push(user);
       db.profiles ??= {};
-      db.profiles[user.id] = { user, headline: "", organization: "", bio: "" };
+      db.profiles[user.id] = { user, headline: "", organization: "", bio: "", avatarUrl: "", githubUrl: "", websiteUrl: "", location: "" };
       writeDatabase(db);
       setActiveUserId(user.id);
       return pause({ accessToken: "mock-session-token", user });
@@ -590,6 +607,10 @@ export const mockApi = {
         headline: "",
         organization: "",
         bio: "",
+        avatarUrl: "",
+        githubUrl: "",
+        websiteUrl: "",
+        location: "",
       });
     },
     async updateProfile(input: ProfileUpdateInput): Promise<Profile> {
@@ -597,7 +618,7 @@ export const mockApi = {
       const user = db.users.find((item) => item.id === activeUserId()) ?? db.users[0];
       user.displayName = input.displayName;
       db.profiles ??= {};
-      db.profiles[user.id] = { user, headline: input.headline, organization: input.organization, bio: input.bio };
+      db.profiles[user.id] = { user, headline: input.headline, organization: input.organization, bio: input.bio, avatarUrl: input.avatarUrl, githubUrl: input.githubUrl, websiteUrl: input.websiteUrl, location: input.location };
       writeDatabase(db);
       return pause(db.profiles[user.id]);
     },
@@ -626,6 +647,18 @@ export const mockApi = {
       writeDatabase(db);
       return pause(db.modelConfigs[activeUserId()]);
     },
+    async testModelConfig(): Promise<ModelConfigTestResult> {
+      const config = await mockApi.account.modelConfig();
+      return pause({
+        provider: config.provider,
+        model: config.model,
+        latencyMs: 12,
+        inputTokens: 8,
+        outputTokens: 10,
+        fallbackUsed: !config.hasApiKey,
+        message: config.hasApiKey ? "配置已通过本地网关校验，可用于 Agent 调用。" : "未保存 API Key，将使用本地确定性结果进行开发演示。",
+      });
+    },
     async usage(): Promise<UsageSummary> {
       return pause({
         totalCalls: 128,
@@ -648,13 +681,61 @@ export const mockApi = {
           { label: "05-26", totalTokens: 20800, calls: 8 },
         ],
         byProvider: [{ provider: "openai", totalTokens: 255020, calls: 128, costEstimate: 2.84 }],
+        byModel: [
+          {
+            model: "gpt-4.1",
+            totalTokens: 162800,
+            calls: 82,
+            costEstimate: 1.92,
+            cacheHitRate: 42.1,
+            successRate: 98.8,
+            averageLatencyMs: 1720,
+            inputTokens: 112400,
+            outputTokens: 38100,
+            cachedInputTokens: 47400,
+            reasoningTokens: 7300,
+            daily: [
+              { label: "05-20", totalTokens: 14600, calls: 9 },
+              { label: "05-21", totalTokens: 28200, calls: 14 },
+              { label: "05-22", totalTokens: 19600, calls: 11 },
+              { label: "05-23", totalTokens: 38800, calls: 19 },
+              { label: "05-24", totalTokens: 32100, calls: 16 },
+              { label: "05-25", totalTokens: 18000, calls: 8 },
+              { label: "05-26", totalTokens: 11500, calls: 5 },
+            ],
+          },
+          {
+            model: "claude-sonnet-4",
+            totalTokens: 92220,
+            calls: 46,
+            costEstimate: 0.92,
+            cacheHitRate: 32.6,
+            successRate: 97.8,
+            averageLatencyMs: 1960,
+            inputTokens: 71920,
+            outputTokens: 20110,
+            cachedInputTokens: 24280,
+            reasoningTokens: 5190,
+            daily: [
+              { label: "05-20", totalTokens: 6600, calls: 5 },
+              { label: "05-21", totalTokens: 15600, calls: 8 },
+              { label: "05-22", totalTokens: 11420, calls: 7 },
+              { label: "05-23", totalTokens: 20400, calls: 10 },
+              { label: "05-24", totalTokens: 18300, calls: 8 },
+              { label: "05-25", totalTokens: 10600, calls: 5 },
+              { label: "05-26", totalTokens: 9300, calls: 3 },
+            ],
+          },
+        ],
       });
     },
   },
   projects: {
     async list(): Promise<Paginated<Project>> {
-      const items = readDatabase().projects
-        .filter((project) => project.ownerId === activeUserId())
+      const db = readDatabase();
+      const items = db.projects
+        .filter((project) => project.ownerId === activeUserId() && project.status !== "archived")
+        .map((project) => ({ ...project, requirementVersionCount: db.requirements[project.id]?.length ?? 0 }))
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
       return pause({ items, page: 1, pageSize: 20, total: items.length });
     },
@@ -693,7 +774,7 @@ export const mockApi = {
       writeDatabase(db);
       return pause(project);
     },
-    async update(projectId: string, update: Partial<Pick<Project, "name" | "status">>) {
+    async update(projectId: string, update: ProjectUpdateInput) {
       const db = readDatabase();
       const project = Object.assign(findProject(db, projectId), update, { updatedAt: now() });
       writeDatabase(db);
@@ -702,7 +783,16 @@ export const mockApi = {
   },
   requirements: {
     async list(projectId: string) {
-      return pause(readDatabase().requirements[projectId] ?? []);
+      const db = readDatabase();
+      const project = findProject(db, projectId);
+      return pause((db.requirements[projectId] ?? []).map((version) => enrichRequirement(version, project)));
+    },
+    async get(projectId: string, requirementVersionId: string) {
+      const db = readDatabase();
+      const project = findProject(db, projectId);
+      const version = (db.requirements[projectId] ?? []).find((entry) => entry.id === requirementVersionId);
+      if (!version) throw new Error("需求版本不存在");
+      return pause(enrichRequirement(version, project));
     },
     async create(projectId: string, rawRequirement: string) {
       const db = readDatabase();
@@ -721,7 +811,34 @@ export const mockApi = {
       project.completeness = Math.min(82, Math.max(38, Math.round(rawRequirement.length / 3)));
       project.updatedAt = now();
       writeDatabase(db);
-      return pause(requirement);
+      return pause(enrichRequirement(requirement, project));
+    },
+    async activate(projectId: string, requirementVersionId: string) {
+      const db = readDatabase();
+      const project = findProject(db, projectId);
+      const exists = (db.requirements[projectId] ?? []).some((entry) => entry.id === requirementVersionId);
+      if (!exists) throw new Error("需求版本不存在");
+      project.currentRequirementVersionId = requirementVersionId;
+      project.updatedAt = now();
+      writeDatabase(db);
+      return pause(project);
+    },
+    async diff(projectId: string, fromVersionId: string, toVersionId: string): Promise<RequirementDiff> {
+      const versions = readDatabase().requirements[projectId] ?? [];
+      const before = versions.find((entry) => entry.id === fromVersionId);
+      const after = versions.find((entry) => entry.id === toVersionId);
+      if (!before || !after) throw new Error("需求版本不存在");
+      const beforeLines = before.rawRequirement.split("\n").filter(Boolean);
+      const afterLines = after.rawRequirement.split("\n").filter(Boolean);
+      return pause({
+        fromVersionId,
+        toVersionId,
+        fromVersionNo: before.versionNo,
+        toVersionNo: after.versionNo,
+        addedLines: afterLines.filter((line) => !beforeLines.includes(line)).slice(0, 20),
+        removedLines: beforeLines.filter((line) => !afterLines.includes(line)).slice(0, 20),
+        unchangedRatio: before.rawRequirement === after.rawRequirement ? 1 : 0.72,
+      });
     },
     async analyze(projectId: string, requirementVersionId: string): Promise<RequirementAnalysis> {
       const db = readDatabase();

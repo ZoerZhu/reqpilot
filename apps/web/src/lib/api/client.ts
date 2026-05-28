@@ -12,9 +12,12 @@ import type {
   Paginated,
   ModelConfig,
   ModelConfigInput,
+  ModelConfigTestResult,
   Profile,
   ProfileUpdateInput,
   Project,
+  ProjectUpdateInput,
+  RequirementDiff,
   RequirementAnalysis,
   RequirementVersion,
   StartRunInput,
@@ -91,6 +94,9 @@ const httpApi = {
     updateModelConfig(input: ModelConfigInput) {
       return request<ModelConfig>("/account/model-config", { method: "PUT", body: JSON.stringify(input) });
     },
+    testModelConfig() {
+      return request<ModelConfigTestResult>("/account/model-config/test", { method: "POST" });
+    },
     usage() {
       return request<UsageSummary>("/account/model-usage");
     },
@@ -105,7 +111,7 @@ const httpApi = {
     create(input: CreateProjectInput) {
       return request<Project>("/projects", { method: "POST", body: JSON.stringify(input) });
     },
-    update(projectId: string, update: Partial<Pick<Project, "name" | "status">>) {
+    update(projectId: string, update: ProjectUpdateInput) {
       return request<Project>(`/projects/${projectId}`, {
         method: "PATCH",
         body: JSON.stringify(update),
@@ -116,11 +122,21 @@ const httpApi = {
     list(projectId: string) {
       return request<RequirementVersion[]>(`/projects/${projectId}/requirements`);
     },
+    get(projectId: string, requirementVersionId: string) {
+      return request<RequirementVersion>(`/projects/${projectId}/requirements/${requirementVersionId}`);
+    },
     create(projectId: string, rawRequirement: string) {
       return request<RequirementVersion>(`/projects/${projectId}/requirements`, {
         method: "POST",
         body: JSON.stringify({ rawRequirement }),
       });
+    },
+    activate(projectId: string, requirementVersionId: string) {
+      return request<Project>(`/projects/${projectId}/requirements/${requirementVersionId}/activate`, { method: "POST" });
+    },
+    diff(projectId: string, fromVersionId: string, toVersionId: string) {
+      const params = new URLSearchParams({ fromVersionId, toVersionId });
+      return request<RequirementDiff>(`/projects/${projectId}/requirement-diff?${params.toString()}`);
     },
     analyze(projectId: string, requirementVersionId: string) {
       return request<RequirementAnalysis>(`/projects/${projectId}/analysis-runs`, {

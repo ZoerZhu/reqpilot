@@ -65,6 +65,15 @@ def encrypt_credential(value: str, settings: Settings) -> str:
     return credential_cipher(settings).encrypt(value.encode("utf-8")).decode("utf-8")
 
 
+def decrypt_credential(ciphertext: str | None, settings: Settings) -> str | None:
+    if not ciphertext:
+        return None
+    try:
+        return credential_cipher(settings).decrypt(ciphertext.encode("utf-8")).decode("utf-8")
+    except InvalidEncryptedToken as exc:
+        raise ApiProblem(500, "CREDENTIAL_DECRYPT_FAILED", "模型密钥解密失败，请重新保存 API Key。") from exc
+
+
 def credential_preview(ciphertext: str | None, settings: Settings) -> str | None:
     if not ciphertext:
         return None

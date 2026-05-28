@@ -22,6 +22,7 @@ generation_run_status = Enum(
     "cancelled",
     name="generation_run_status",
 )
+confirmation_gate = Enum("scope_confirmation", "blueprint_confirmation", "export_confirmation", name="confirmation_gate")
 
 
 class User(Base):
@@ -67,6 +68,10 @@ class UserProfile(Base):
     headline: Mapped[str] = mapped_column(String(120), default="", nullable=False)
     organization: Mapped[str] = mapped_column(String(160), default="", nullable=False)
     bio: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    avatar_url: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    github_url: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    website_url: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    location: Mapped[str] = mapped_column(String(160), default="", nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
@@ -126,6 +131,18 @@ class RequirementVersion(Base):
     parent_version_id: Mapped[UUID | None] = mapped_column(Uuid)
     created_by: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class Confirmation(Base):
+    __tablename__ = "confirmations"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False)
+    requirement_version_id: Mapped[UUID | None] = mapped_column(ForeignKey("requirement_versions.id", ondelete="SET NULL"))
+    gate: Mapped[str] = mapped_column(confirmation_gate, nullable=False)
+    snapshot: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    confirmed_by: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    confirmed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
 class GenerationRun(Base):

@@ -69,6 +69,10 @@ CREATE TABLE user_profiles (
     headline varchar(120) NOT NULL DEFAULT '',
     organization varchar(160) NOT NULL DEFAULT '',
     bio text NOT NULL DEFAULT '',
+    avatar_url text NOT NULL DEFAULT '',
+    github_url text NOT NULL DEFAULT '',
+    website_url text NOT NULL DEFAULT '',
+    location varchar(160) NOT NULL DEFAULT '',
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 

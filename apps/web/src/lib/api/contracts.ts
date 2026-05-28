@@ -51,6 +51,8 @@ export interface Project {
   completeness: number;
   qualityScore?: number;
   artifactCount: number;
+  requirementVersionCount?: number;
+  createdAt?: string;
   updatedAt: string;
 }
 
@@ -60,7 +62,20 @@ export interface RequirementVersion {
   versionNo: number;
   rawRequirement: string;
   parentVersionId?: string;
+  completeness?: number;
+  wordCount?: number;
+  isCurrent?: boolean;
   createdAt: string;
+}
+
+export interface RequirementDiff {
+  fromVersionId: string;
+  toVersionId: string;
+  fromVersionNo: number;
+  toVersionNo: number;
+  addedLines: string[];
+  removedLines: string[];
+  unchangedRatio: number;
 }
 
 export interface ClarificationQuestion {
@@ -276,6 +291,22 @@ export interface CreateProjectInput {
   rawRequirement: string;
 }
 
+export type ProjectUpdateInput = Partial<
+  Pick<
+    Project,
+    | "name"
+    | "scenario"
+    | "objective"
+    | "targetUsers"
+    | "coreFeatures"
+    | "permissionNotes"
+    | "constraints"
+    | "excludedScope"
+    | "technicalPreferences"
+    | "status"
+  >
+>;
+
 export interface StartRunInput {
   requirementVersionId: string;
   artifactTypes: ArtifactType[];
@@ -289,6 +320,10 @@ export interface Profile {
   headline: string;
   organization: string;
   bio: string;
+  avatarUrl: string;
+  githubUrl: string;
+  websiteUrl: string;
+  location: string;
 }
 
 export interface ProfileUpdateInput {
@@ -296,6 +331,10 @@ export interface ProfileUpdateInput {
   headline: string;
   organization: string;
   bio: string;
+  avatarUrl: string;
+  githubUrl: string;
+  websiteUrl: string;
+  location: string;
 }
 
 export interface ProviderOption {
@@ -312,6 +351,16 @@ export interface ModelConfig {
   baseUrl?: string;
   hasApiKey: boolean;
   apiKeyPreview?: string;
+}
+
+export interface ModelConfigTestResult {
+  provider: string;
+  model: string;
+  latencyMs: number;
+  inputTokens: number;
+  outputTokens: number;
+  fallbackUsed: boolean;
+  message: string;
 }
 
 export interface ModelConfigInput {
@@ -334,6 +383,21 @@ export interface ProviderUsage {
   costEstimate: number;
 }
 
+export interface ModelUsage {
+  model: string;
+  totalTokens: number;
+  calls: number;
+  costEstimate: number;
+  cacheHitRate: number;
+  successRate: number;
+  averageLatencyMs: number;
+  inputTokens: number;
+  outputTokens: number;
+  cachedInputTokens: number;
+  reasoningTokens: number;
+  daily: UsagePoint[];
+}
+
 export interface UsageSummary {
   totalCalls: number;
   inputTokens: number;
@@ -347,4 +411,5 @@ export interface UsageSummary {
   successRate: number;
   daily: UsagePoint[];
   byProvider: ProviderUsage[];
+  byModel: ModelUsage[];
 }

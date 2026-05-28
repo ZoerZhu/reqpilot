@@ -1,0 +1,8 @@
+BEGIN;
+
+ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS avatar_url text NOT NULL DEFAULT '';
+ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS github_url text NOT NULL DEFAULT '';
+ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS website_url text NOT NULL DEFAULT '';
+ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS location varchar(160) NOT NULL DEFAULT '';
+
+COMMIT;

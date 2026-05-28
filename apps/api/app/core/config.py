@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     refresh_cookie_name: str = "reqpilot_refresh"
     cookie_secure: bool = False
     frontend_origin: str = "http://localhost:3000"
+    enable_remote_model_calls: bool = False
+    model_request_timeout_seconds: float = Field(default=30, ge=1, le=120)
 
 
 @lru_cache

@@ -1,17 +1,63 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
-import { ArrowRight, Boxes, FileText, Sparkles, Waypoints } from "lucide-react";
+import { useParams, useRouter } from "next/navigation";
+import { useState } from "react";
+import { Archive, ArrowRight, Boxes, FileText, Pencil, Sparkles, Waypoints } from "lucide-react";
 
-import { Badge, EmptyState, GlassCard, LoadingCards, Progress } from "@/components/ui";
+import { Badge, Button, EmptyState, Field, GlassCard, Input, LoadingCards, Progress, Textarea } from "@/components/ui";
 import { formatDate, projectStatusLabel } from "@/lib/format";
-import { useArtifacts, useProject } from "@/lib/hooks/queries";
+import type { ProjectUpdateInput } from "@/lib/api/contracts";
+import { useArtifacts, useProject, useUpdateProject } from "@/lib/hooks/queries";
 
 export function ProjectOverviewScreen() {
   const projectId = String(useParams<{ id: string }>().id);
+  const router = useRouter();
   const project = useProject(projectId);
+  const updateProject = useUpdateProject(projectId);
   const artifacts = useArtifacts(projectId);
+  const [editing, setEditing] = useState(false);
+  const [form, setForm] = useState<ProjectUpdateInput>({});
+  const [message, setMessage] = useState<string>();
+
+  function toggleEditing() {
+    if (!project.data) return;
+    if (!editing) {
+      setForm({
+        name: project.data.name,
+        scenario: project.data.scenario,
+        objective: project.data.objective,
+        targetUsers: project.data.targetUsers,
+        coreFeatures: project.data.coreFeatures,
+        permissionNotes: project.data.permissionNotes,
+        constraints: project.data.constraints,
+        excludedScope: project.data.excludedScope,
+        technicalPreferences: project.data.technicalPreferences,
+      });
+    }
+    setEditing((value) => !value);
+  }
+
+  async function saveProject() {
+    setMessage(undefined);
+    try {
+      await updateProject.mutateAsync(form);
+      setEditing(false);
+      setMessage("项目信息已保存。");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "保存失败");
+    }
+  }
+
+  async function archiveProject() {
+    setMessage(undefined);
+    try {
+      await updateProject.mutateAsync({ status: "archived" });
+      router.replace("/projects");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "归档失败");
+    }
+  }
 
   if (project.isLoading) return <LoadingCards count={2} />;
   if (!project.data) return <EmptyState title="找不到项目" description="该项目不存在或当前账户没有访问权限。" />;
@@ -32,7 +78,7 @@ export function ProjectOverviewScreen() {
           ["完整度", `${item.completeness}%`],
           ["质量评分", item.qualityScore ? `${item.qualityScore}` : "--"],
           ["当前产物", `${item.artifactCount}`],
-          ["需求版本", `v${artifacts.data?.versionNo ?? 1}`],
+          ["需求版本", `${item.requirementVersionCount ?? artifacts.data?.versionNo ?? 1}`],
         ].map(([label, value]) => (
           <GlassCard className="stat-card" key={label}>
             <span className="tiny">{label}</span>
@@ -65,6 +111,34 @@ export function ProjectOverviewScreen() {
           )}
         </GlassCard>
         <div className="list">
+          <GlassCard className="project-brief-card">
+            <div className="between">
+              <h2 className="section-title">项目基础信息</h2>
+              <Button variant="ghost" type="button" onClick={toggleEditing}>
+                <Pencil size={15} /> {editing ? "收起" : "编辑"}
+              </Button>
+            </div>
+            {editing ? (
+              <div className="account-form">
+                <Field label="项目名称"><Input value={form.name ?? ""} onChange={(event) => setForm({ ...form, name: event.target.value })} /></Field>
+                <Field label="业务场景"><Input value={form.scenario ?? ""} onChange={(event) => setForm({ ...form, scenario: event.target.value })} /></Field>
+                <Field label="项目目标"><Textarea value={form.objective ?? ""} onChange={(event) => setForm({ ...form, objective: event.target.value })} /></Field>
+                <Field label="目标用户与角色"><Textarea value={form.targetUsers ?? ""} onChange={(event) => setForm({ ...form, targetUsers: event.target.value })} /></Field>
+                <div className="action-row">
+                  <Button type="button" disabled={updateProject.isPending} onClick={() => void saveProject()}>保存</Button>
+                  <Button variant="danger" type="button" disabled={updateProject.isPending} onClick={() => void archiveProject()}><Archive size={15} />归档项目</Button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <p className="muted">{item.objective || "还没有填写项目目标。"}</p>
+                <div className="tag-row">
+                  {item.targetUsers.split(/[、,\n]/).filter(Boolean).slice(0, 4).map((role) => <span className="badge" key={role}>{role.trim()}</span>)}
+                </div>
+              </>
+            )}
+            {message ? <p className="account-message" style={{ marginTop: 12 }}>{message}</p> : null}
+          </GlassCard>
           {[
             { icon: FileText, title: "需求与范围确认", text: "补充约束并完成 G1 关卡", href: `/projects/${projectId}/requirements` },
             { icon: Boxes, title: "设计工作台", text: "故事、ER、API 与原型", href: `/projects/${projectId}/studio` },

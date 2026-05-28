@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import type { CreateProjectInput, ExportPackage, StartRunInput } from "@/lib/api/contracts";
+import type { CreateProjectInput, ExportPackage, ProjectUpdateInput, StartRunInput } from "@/lib/api/contracts";
 import { api, dataMode, resolveEventUrl } from "@/lib/api/client";
 
 export const queryKeys = {
@@ -35,6 +35,17 @@ export function useCreateProject() {
   });
 }
 
+export function useUpdateProject(projectId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: ProjectUpdateInput) => api.projects.update(projectId, input),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.projects });
+      queryClient.invalidateQueries({ queryKey: queryKeys.project(projectId) });
+    },
+  });
+}
+
 export function useRequirements(projectId: string) {
   return useQuery({
     queryKey: queryKeys.requirements(projectId),
@@ -43,10 +54,29 @@ export function useRequirements(projectId: string) {
   });
 }
 
+export function useRequirementDiff(projectId: string, fromVersionId?: string, toVersionId?: string) {
+  return useQuery({
+    queryKey: ["requirement-diff", projectId, fromVersionId, toVersionId] as const,
+    queryFn: () => api.requirements.diff(projectId, fromVersionId!, toVersionId!),
+    enabled: Boolean(projectId && fromVersionId && toVersionId && fromVersionId !== toVersionId),
+  });
+}
+
 export function useSaveRequirement(projectId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (rawRequirement: string) => api.requirements.create(projectId, rawRequirement),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.requirements(projectId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.project(projectId) });
+    },
+  });
+}
+
+export function useActivateRequirement(projectId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (requirementVersionId: string) => api.requirements.activate(projectId, requirementVersionId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.requirements(projectId) });
       queryClient.invalidateQueries({ queryKey: queryKeys.project(projectId) });

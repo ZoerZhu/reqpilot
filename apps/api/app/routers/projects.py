@@ -1,33 +1,33 @@
 from datetime import UTC, datetime
+from difflib import SequenceMatcher
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import Settings, get_settings
 from app.core.database import get_session
 from app.core.errors import ApiProblem
 from app.dependencies import get_current_user
-from app.models import Project, RequirementVersion, User, Workspace, WorkspaceMember
+from app.models import Confirmation, Project, RequirementVersion, User, Workspace, WorkspaceMember
 from app.schemas import (
-    ClarificationQuestionRead,
+    ConfirmationInput,
+    ConfirmationRead,
     PaginatedProjectsRead,
     ProjectCreateInput,
     ProjectRead,
+    ProjectUpdateInput,
+    RequirementDiffRead,
     RequirementAnalysisRead,
     RequirementInput,
     RequirementRead,
 )
+from app.services.requirement_analysis import analyze_with_model_gateway, calculate_completeness
 
 
 router = APIRouter(tags=["projects"])
-
-
-def calculate_completeness(raw_requirement: str) -> int:
-    base = min(48, len(raw_requirement.strip()) // 4)
-    signals = ["用户", "流程", "权限", "约束", "页面", "不做"]
-    return min(88, 24 + base + sum(4 for signal in signals if signal in raw_requirement))
 
 
 async def owned_project(project_id: UUID, user: User, session: AsyncSession) -> Project:
@@ -48,6 +48,9 @@ async def project_read(project: Project, session: AsyncSession) -> ProjectRead:
             select(RequirementVersion).where(RequirementVersion.id == project.current_requirement_version_id)
         )
     artifact_count = 0
+    version_count = await session.scalar(
+        select(func.count(RequirementVersion.id)).where(RequirementVersion.project_id == project.id)
+    )
     completeness = int((latest.normalized_requirement or {}).get("completeness", 0)) if latest else 0
     return ProjectRead(
         id=project.id,
@@ -64,7 +67,25 @@ async def project_read(project: Project, session: AsyncSession) -> ProjectRead:
         current_requirement_version_id=project.current_requirement_version_id,
         completeness=completeness,
         artifact_count=artifact_count,
+        requirement_version_count=int(version_count or 0),
+        created_at=project.created_at,
         updated_at=project.updated_at,
+    )
+
+
+def requirement_read(version: RequirementVersion, project: Project) -> RequirementRead:
+    normalized = version.normalized_requirement or {}
+    raw = version.raw_requirement
+    return RequirementRead(
+        id=version.id,
+        project_id=version.project_id,
+        version_no=version.version_no,
+        raw_requirement=raw,
+        parent_version_id=version.parent_version_id,
+        completeness=int(normalized.get("completeness", calculate_completeness(raw))),
+        word_count=len(raw.strip()),
+        is_current=version.id == project.current_requirement_version_id,
+        created_at=version.created_at,
     )
 
 
@@ -129,6 +150,24 @@ async def create_project(
     return await project_read(project, session)
 
 
+@router.patch("/projects/{project_id}", response_model=ProjectRead, response_model_by_alias=True)
+async def update_project(
+    project_id: UUID,
+    payload: ProjectUpdateInput,
+    user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> ProjectRead:
+    project = await owned_project(project_id, user, session)
+    update = payload.model_dump(exclude_unset=True)
+    for field, value in update.items():
+        if value is None:
+            continue
+        setattr(project, field, value.strip() if isinstance(value, str) else value)
+    project.updated_at = datetime.now(UTC)
+    await session.commit()
+    return await project_read(project, session)
+
+
 @router.get("/projects/{project_id}", response_model=ProjectRead, response_model_by_alias=True)
 async def get_project(
     project_id: UUID,
@@ -152,7 +191,24 @@ async def list_requirements(
             .order_by(RequirementVersion.version_no.asc())
         )
     ).all()
-    return [RequirementRead.model_validate(version) for version in versions]
+    project = await owned_project(project_id, user, session)
+    return [requirement_read(version, project) for version in versions]
+
+
+@router.get("/projects/{project_id}/requirements/{requirement_id}", response_model=RequirementRead, response_model_by_alias=True)
+async def get_requirement(
+    project_id: UUID,
+    requirement_id: UUID,
+    user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> RequirementRead:
+    project = await owned_project(project_id, user, session)
+    version = await session.scalar(
+        select(RequirementVersion).where(RequirementVersion.project_id == project.id, RequirementVersion.id == requirement_id)
+    )
+    if version is None:
+        raise ApiProblem(404, "REQUIREMENT_NOT_FOUND", "找不到该需求版本。")
+    return requirement_read(version, project)
 
 
 @router.post("/projects/{project_id}/requirements", response_model=RequirementRead, response_model_by_alias=True)
@@ -182,7 +238,69 @@ async def create_requirement(
     project.current_requirement_version_id = requirement.id
     project.updated_at = datetime.now(UTC)
     await session.commit()
-    return RequirementRead.model_validate(requirement)
+    return requirement_read(requirement, project)
+
+
+@router.post("/projects/{project_id}/requirements/{requirement_id}/activate", response_model=ProjectRead, response_model_by_alias=True)
+async def activate_requirement(
+    project_id: UUID,
+    requirement_id: UUID,
+    user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> ProjectRead:
+    project = await owned_project(project_id, user, session)
+    version = await session.scalar(
+        select(RequirementVersion).where(RequirementVersion.project_id == project.id, RequirementVersion.id == requirement_id)
+    )
+    if version is None:
+        raise ApiProblem(404, "REQUIREMENT_NOT_FOUND", "找不到该需求版本。")
+    project.current_requirement_version_id = version.id
+    project.updated_at = datetime.now(UTC)
+    await session.commit()
+    return await project_read(project, session)
+
+
+@router.get("/projects/{project_id}/requirement-diff", response_model=RequirementDiffRead, response_model_by_alias=True)
+async def diff_requirements(
+    project_id: UUID,
+    from_version_id: Annotated[UUID, Query(alias="fromVersionId")],
+    to_version_id: Annotated[UUID, Query(alias="toVersionId")],
+    user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> RequirementDiffRead:
+    await owned_project(project_id, user, session)
+    versions = (
+        await session.scalars(
+            select(RequirementVersion).where(
+                RequirementVersion.project_id == project_id,
+                RequirementVersion.id.in_([from_version_id, to_version_id]),
+            )
+        )
+    ).all()
+    version_map = {version.id: version for version in versions}
+    before = version_map.get(from_version_id)
+    after = version_map.get(to_version_id)
+    if before is None or after is None:
+        raise ApiProblem(404, "REQUIREMENT_NOT_FOUND", "找不到用于比较的需求版本。")
+    before_lines = before.raw_requirement.splitlines()
+    after_lines = after.raw_requirement.splitlines()
+    matcher = SequenceMatcher(a=before_lines, b=after_lines)
+    added: list[str] = []
+    removed: list[str] = []
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag in {"replace", "delete"}:
+            removed.extend(before_lines[i1:i2])
+        if tag in {"replace", "insert"}:
+            added.extend(after_lines[j1:j2])
+    return RequirementDiffRead(
+        from_version_id=before.id,
+        to_version_id=after.id,
+        from_version_no=before.version_no,
+        to_version_no=after.version_no,
+        added_lines=added[:20],
+        removed_lines=removed[:20],
+        unchanged_ratio=round(matcher.ratio(), 3),
+    )
 
 
 @router.post("/projects/{project_id}/analysis-runs", response_model=RequirementAnalysisRead, response_model_by_alias=True)
@@ -191,6 +309,7 @@ async def analyze_requirement(
     payload: dict[str, UUID],
     user: Annotated[User, Depends(get_current_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> RequirementAnalysisRead:
     project = await owned_project(project_id, user, session)
     version_id = payload.get("requirementVersionId")
@@ -202,17 +321,47 @@ async def analyze_requirement(
     )
     if requirement is None:
         raise ApiProblem(404, "REQUIREMENT_NOT_FOUND", "找不到待分析的需求版本。")
-    completeness = calculate_completeness(requirement.raw_requirement)
-    return RequirementAnalysisRead(
-        requirement_version_id=requirement.id,
-        summary=project.objective or f"围绕{project.scenario}场景构建可验证的产品流程与交付资产。",
-        roles=[item for item in ["最终用户", "业务管理员", "平台管理员"] if item],
-        included_scope=[item.strip() for item in project.core_features.split("\n") if item.strip()][:5],
-        excluded_scope=[item.strip() for item in project.excluded_scope.split("\n") if item.strip()][:5],
-        assumptions=["模型配置将用于后续 Agent 生成，所有关键结果需人工确认。"],
-        completeness=completeness,
-        questions=[
-            ClarificationQuestionRead(id="permission", question="不同角色的数据访问范围是否已经明确？", reason="影响接口授权与数据隔离。"),
-            ClarificationQuestionRead(id="exception", question="主流程失败或撤销时如何处理？", reason="影响状态机与操作记录。"),
-        ],
+    analysis = await analyze_with_model_gateway(
+        session=session,
+        user=user,
+        settings=settings,
+        project=project,
+        requirement=requirement,
+    )
+    await session.commit()
+    return analysis
+
+
+@router.post("/projects/{project_id}/confirmations", response_model=ConfirmationRead, response_model_by_alias=True)
+async def create_confirmation(
+    project_id: UUID,
+    payload: ConfirmationInput,
+    user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> ConfirmationRead:
+    project = await owned_project(project_id, user, session)
+    version = await session.scalar(
+        select(RequirementVersion).where(
+            RequirementVersion.id == payload.requirement_version_id,
+            RequirementVersion.project_id == project.id,
+        )
+    )
+    if version is None:
+        raise ApiProblem(404, "REQUIREMENT_NOT_FOUND", "找不到待确认的需求版本。")
+    confirmation = Confirmation(
+        project_id=project.id,
+        requirement_version_id=version.id,
+        gate=payload.gate,
+        snapshot={"answers": payload.answers, "requirementVersionNo": version.version_no},
+        confirmed_by=user.id,
+    )
+    session.add(confirmation)
+    await session.commit()
+    return ConfirmationRead(
+        id=confirmation.id,
+        project_id=project.id,
+        gate=confirmation.gate,
+        requirement_version_id=version.id,
+        answers=payload.answers,
+        confirmed_at=confirmation.confirmed_at,
     )

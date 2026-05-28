@@ -16,6 +16,8 @@ from app.models import GenerationRun, ModelProviderConfig, ModelUsage, User, Use
 from app.schemas import (
     ModelConfigInput,
     ModelConfigRead,
+    ModelConfigTestRead,
+    ModelUsageRead,
     ProfileRead,
     ProfileUpdateInput,
     ProviderOptionRead,
@@ -24,22 +26,10 @@ from app.schemas import (
     UsageSummaryRead,
     UserRead,
 )
+from app.services.model_gateway import PROVIDERS, test_model_configuration
 
 
 router = APIRouter(prefix="/account", tags=["account"])
-
-PROVIDERS = [
-    {"id": "openai", "name": "OpenAI", "default_model": "gpt-4.1", "default_base_url": "https://api.openai.com/v1"},
-    {"id": "claude", "name": "Claude", "default_model": "claude-sonnet-4", "default_base_url": "https://api.anthropic.com"},
-    {"id": "gemini", "name": "Gemini", "default_model": "gemini-2.5-pro", "default_base_url": "https://generativelanguage.googleapis.com"},
-    {"id": "deepseek", "name": "DeepSeek", "default_model": "deepseek-chat", "default_base_url": "https://api.deepseek.com"},
-    {"id": "mimo", "name": "MiMo", "default_model": "mimo-v2", "default_base_url": None},
-    {"id": "doubao", "name": "豆包", "default_model": "doubao-seed-1.6", "default_base_url": None},
-    {"id": "qwen", "name": "Qwen", "default_model": "qwen-plus", "default_base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1"},
-    {"id": "kimi", "name": "Kimi", "default_model": "moonshot-v1", "default_base_url": "https://api.moonshot.cn/v1"},
-    {"id": "minimax", "name": "MiniMax", "default_model": "MiniMax-Text-01", "default_base_url": None},
-    {"id": "custom", "name": "自定义", "default_model": "", "default_base_url": None},
-]
 
 
 def provider_options() -> list[ProviderOptionRead]:
@@ -57,6 +47,10 @@ async def get_profile(
         headline=profile.headline if profile else "",
         organization=profile.organization if profile else "",
         bio=profile.bio if profile else "",
+        avatar_url=profile.avatar_url if profile else "",
+        github_url=profile.github_url if profile else "",
+        website_url=profile.website_url if profile else "",
+        location=profile.location if profile else "",
     )
 
 
@@ -74,12 +68,20 @@ async def update_profile(
     profile.headline = payload.headline.strip()
     profile.organization = payload.organization.strip()
     profile.bio = payload.bio.strip()
+    profile.avatar_url = payload.avatar_url.strip()
+    profile.github_url = payload.github_url.strip()
+    profile.website_url = payload.website_url.strip()
+    profile.location = payload.location.strip()
     await session.commit()
     return ProfileRead(
         user=UserRead.model_validate(user),
         headline=profile.headline,
         organization=profile.organization,
         bio=profile.bio,
+        avatar_url=profile.avatar_url,
+        github_url=profile.github_url,
+        website_url=profile.website_url,
+        location=profile.location,
     )
 
 
@@ -151,6 +153,17 @@ async def put_model_config(
     )
 
 
+@router.post("/model-config/test", response_model=ModelConfigTestRead, response_model_by_alias=True)
+async def test_active_model_config(
+    user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> ModelConfigTestRead:
+    return ModelConfigTestRead.model_validate(
+        await test_model_configuration(session=session, user=user, settings=settings)
+    )
+
+
 @router.get("/model-usage", response_model=UsageSummaryRead, response_model_by_alias=True)
 async def get_model_usage(
     user: Annotated[User, Depends(get_current_user)],
@@ -175,6 +188,19 @@ async def get_model_usage(
     provider_values: dict[str, dict[str, int | Decimal]] = defaultdict(
         lambda: {"tokens": 0, "calls": 0, "cost": Decimal("0")}
     )
+    model_values: dict[str, dict] = defaultdict(
+        lambda: {
+            "input": 0,
+            "output": 0,
+            "cached": 0,
+            "reasoning": 0,
+            "latency": 0,
+            "calls": 0,
+            "succeeded": 0,
+            "cost": Decimal("0"),
+            "daily": defaultdict(lambda: {"tokens": 0, "calls": 0}),
+        }
+    )
     for row in usage_rows:
         label = row.created_at.strftime("%m-%d")
         tokens = row.input_tokens + row.output_tokens + row.reasoning_tokens
@@ -183,6 +209,17 @@ async def get_model_usage(
         provider_values[row.provider]["tokens"] += tokens
         provider_values[row.provider]["calls"] += 1
         provider_values[row.provider]["cost"] += row.cost_estimate or Decimal("0")
+        model_value = model_values[row.model]
+        model_value["input"] += row.input_tokens
+        model_value["output"] += row.output_tokens
+        model_value["cached"] += row.cached_input_tokens
+        model_value["reasoning"] += row.reasoning_tokens
+        model_value["latency"] += row.latency_ms
+        model_value["calls"] += 1
+        model_value["succeeded"] += int(row.status == "succeeded")
+        model_value["cost"] += row.cost_estimate or Decimal("0")
+        model_value["daily"][label]["tokens"] += tokens
+        model_value["daily"][label]["calls"] += 1
     today = datetime.now(UTC).date()
     labels = [(today - timedelta(days=offset)).strftime("%m-%d") for offset in reversed(range(7))]
     return UsageSummaryRead(
@@ -208,5 +245,29 @@ async def get_model_usage(
                 cost_estimate=Decimal(values["cost"]),
             )
             for provider, values in provider_values.items()
+        ],
+        by_model=[
+            ModelUsageRead(
+                model=model,
+                total_tokens=values["input"] + values["output"] + values["reasoning"],
+                calls=values["calls"],
+                cost_estimate=values["cost"],
+                cache_hit_rate=round(values["cached"] / values["input"] * 100, 1) if values["input"] else 0,
+                success_rate=round(values["succeeded"] / values["calls"] * 100, 1) if values["calls"] else 0,
+                average_latency_ms=round(values["latency"] / values["calls"]) if values["calls"] else 0,
+                input_tokens=values["input"],
+                output_tokens=values["output"],
+                cached_input_tokens=values["cached"],
+                reasoning_tokens=values["reasoning"],
+                daily=[
+                    UsagePointRead(
+                        label=label,
+                        total_tokens=int(values["daily"][label]["tokens"]),
+                        calls=int(values["daily"][label]["calls"]),
+                    )
+                    for label in labels
+                ],
+            )
+            for model, values in model_values.items()
         ],
     )

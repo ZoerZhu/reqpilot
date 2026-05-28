@@ -35,7 +35,15 @@ export function Field({
   );
 }
 
-export function Input(props: InputHTMLAttributes<HTMLInputElement>) {
+export function Input({ icon, ...props }: InputHTMLAttributes<HTMLInputElement> & { icon?: ReactNode }) {
+  if (icon) {
+    return (
+      <div className="input-with-icon">
+        <span className="input-icon">{icon}</span>
+        <input className={clsx("input", props.className)} {...props} />
+      </div>
+    );
+  }
   return <input className={clsx("input", props.className)} {...props} />;
 }
 

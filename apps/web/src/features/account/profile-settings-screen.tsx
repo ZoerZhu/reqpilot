@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import Image from "next/image";
+import { useEffect, useRef, useState } from "react";
+import { Camera, Github, Globe, MapPin } from "lucide-react";
 
 import { Button, Field, GlassCard, Input, Textarea } from "@/components/ui";
 import { api } from "@/lib/api/client";
@@ -13,6 +15,7 @@ export function ProfileSettingsScreen() {
   const [profile, setProfile] = useState<Profile>();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string>();
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     let disposed = false;
@@ -38,6 +41,10 @@ export function ProfileSettingsScreen() {
         headline: profile.headline,
         organization: profile.organization,
         bio: profile.bio,
+        avatarUrl: profile.avatarUrl,
+        githubUrl: profile.githubUrl,
+        websiteUrl: profile.websiteUrl,
+        location: profile.location,
       });
       setProfile(saved);
       if (session) signIn({ ...session, user: saved.user });
@@ -47,6 +54,16 @@ export function ProfileSettingsScreen() {
     } finally {
       setBusy(false);
     }
+  }
+
+  function handleAvatarUpload(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file || !profile) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      setProfile({ ...profile, avatarUrl: reader.result as string });
+    };
+    reader.readAsDataURL(file);
   }
 
   return (
@@ -62,6 +79,29 @@ export function ProfileSettingsScreen() {
         {!profile && !message ? <p className="tiny">正在读取个人信息...</p> : null}
         {profile ? (
           <div className="account-form">
+            <div className="profile-avatar-section">
+              <div className="profile-avatar-wrapper" onClick={() => fileInputRef.current?.click()}>
+                {profile.avatarUrl ? (
+                  <Image className="profile-avatar-img" src={profile.avatarUrl} alt="头像" fill unoptimized />
+                ) : (
+                  <span className="profile-avatar-placeholder">{profile.user.displayName.slice(0, 1).toUpperCase()}</span>
+                )}
+                <span className="profile-avatar-overlay">
+                  <Camera size={18} />
+                </span>
+              </div>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                style={{ display: "none" }}
+                onChange={handleAvatarUpload}
+              />
+              <div className="profile-avatar-hint">
+                <strong>点击上传头像</strong>
+                <span className="tiny">支持 JPG、PNG，建议 256×256</span>
+              </div>
+            </div>
             <Field label="显示名称">
               <Input value={profile.user.displayName} onChange={(event) => setProfile({ ...profile, user: { ...profile.user, displayName: event.target.value } })} />
             </Field>
@@ -71,6 +111,22 @@ export function ProfileSettingsScreen() {
               </Field>
               <Field label="组织">
                 <Input value={profile.organization} onChange={(event) => setProfile({ ...profile, organization: event.target.value })} placeholder="个人 / 学校 / 团队" />
+              </Field>
+            </div>
+            <div className="account-fields-two">
+              <Field label="所在地">
+                <Input value={profile.location} onChange={(event) => setProfile({ ...profile, location: event.target.value })} placeholder="例如：上海" icon={<MapPin size={15} />} />
+              </Field>
+              <Field label="电子邮箱">
+                <Input value={profile.user.email} disabled />
+              </Field>
+            </div>
+            <div className="account-fields-two">
+              <Field label="GitHub">
+                <Input value={profile.githubUrl} onChange={(event) => setProfile({ ...profile, githubUrl: event.target.value })} placeholder="https://github.com/你的用户名" icon={<Github size={15} />} />
+              </Field>
+              <Field label="个人网站">
+                <Input value={profile.websiteUrl} onChange={(event) => setProfile({ ...profile, websiteUrl: event.target.value })} placeholder="https://你的个人网站" icon={<Globe size={15} />} />
               </Field>
             </div>
             <Field label="简介">
